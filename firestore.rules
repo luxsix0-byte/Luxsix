@@ -1,0 +1,884 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Core Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Token-only admin check (safe inside allow list — zero DB lookups!)
+    function isAdminEmail() {
+      return isSignedIn()
+        && ('email_verified' in request.auth.token)
+        && request.auth.token.email_verified == true
+        && ('email' in request.auth.token)
+        && request.auth.token.email == 'luxsix0@gmail.com';
+    }
+
+    function isAdmin() {
+      // Strict single-admin lockdown: ONLY the verified bootstrap admin email can ever hold Admin privileges
+      return isAdminEmail();
+    }
+
+    function isReseller() {
+      return isSignedIn() && exists(/databases/$(database)/documents/resellers/$(request.auth.uid));
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Entity Validators ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && (!('username' in data) || (data.username is string && data.username.size() <= 40))
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && (!('mobileNumber' in data) || (data.mobileNumber is string && data.mobileNumber.size() <= 20))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 120))
+        && data.role in ['USER', 'RESELLER', 'ADMIN']
+        && (data.balance is int || data.balance is float) && data.balance >= 0 && data.balance <= 100000000
+        && (data.starterBonus is int || data.starterBonus is float) && data.starterBonus >= 0 && data.starterBonus <= 10000
+        && (data.totalDeposited is int || data.totalDeposited is float) && data.totalDeposited >= 0
+        && (data.totalWithdrawn is int || data.totalWithdrawn is float) && data.totalWithdrawn >= 0
+        && (data.totalStaked is int || data.totalStaked is float) && data.totalStaked >= 0
+        && (data.totalWinnings is int || data.totalWinnings is float) && data.totalWinnings >= 0
+        && (!('totalBonusReceived' in data) || ((data.totalBonusReceived is int || data.totalBonusReceived is float) && data.totalBonusReceived >= 0))
+        && (!('totalSent' in data) || ((data.totalSent is int || data.totalSent is float) && data.totalSent >= 0))
+        && (!('totalReceived' in data) || ((data.totalReceived is int || data.totalReceived is float) && data.totalReceived >= 0))
+        && (!('lastBetId' in data) || (data.lastBetId is string && data.lastBetId.size() <= 128))
+        && (!('lastTransferId' in data) || (data.lastTransferId is string && data.lastTransferId.size() <= 128))
+        && data.totalBetsPlaced is int && data.totalBetsPlaced >= 0
+        && data.winRatePercent is int && data.winRatePercent >= 0 && data.winRatePercent <= 100
+        && (!('customWinRate' in data) || data.customWinRate is bool)
+        && data.assignedResellerId is string && data.assignedResellerId.size() <= 128
+        && (!('referralCode' in data) || (data.referralCode is string && (data.referralCode == '' || data.referralCode.matches('^[0-9]{6}$'))))
+        && (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 128))
+        && (!('passwordSalt' in data) || (data.passwordSalt is string && data.passwordSalt.size() <= 128))
+        && (!('registrationCompleted' in data) || data.registrationCompleted is bool)
+        && data.fraudFlag is bool
+        && (!('fraudReason' in data) || (data.fraudReason is string && data.fraudReason.size() <= 200))
+        && (!('accountStatus' in data) || data.accountStatus in ['ACTIVE', 'SUSPENDED', 'BANNED'])
+        && data.language in ['bn', 'en']
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && (!('email' in data) || (data.email is string && data.email.size() <= 120))
+        && isValidTimestamp(data.createdAt);
+    }
+
+    function isValidResellerAccount(data) {
+      return data.resellerId is string && data.resellerId.size() >= 1 && data.resellerId.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.bkashNumber is string && data.bkashNumber.size() <= 20
+        && data.nagadNumber is string && data.nagadNumber.size() <= 20
+        && (!('balance' in data) || ((data.balance is int || data.balance is float) && data.balance >= 0 && data.balance <= 100000000))
+        && (!('lastSettledRequestId' in data) || (data.lastSettledRequestId is string && data.lastSettledRequestId.size() <= 128))
+        && (!('referralCode' in data) || (data.referralCode is string && (data.referralCode == '' || data.referralCode.matches('^[0-9]{6}$'))))
+        && (!('loginId' in data) || (data.loginId is string && data.loginId.size() <= 64))
+        && (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 128))
+        && (!('passwordSalt' in data) || (data.passwordSalt is string && data.passwordSalt.size() <= 128))
+        && (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128))
+        && data.active is bool
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidResellerPublic(data) {
+      return data.resellerId is string && data.resellerId.size() >= 1 && data.resellerId.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.bkashNumber is string && data.bkashNumber.size() <= 20
+        && data.nagadNumber is string && data.nagadNumber.size() <= 20
+        && (!('referralCode' in data) || (data.referralCode is string && (data.referralCode == '' || data.referralCode.matches('^[0-9]{6}$'))))
+        && data.active is bool
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidResellerInvite(data) {
+      return data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && (!('referralCode' in data) || (data.referralCode is string && (data.referralCode == '' || data.referralCode.matches('^[0-9]{6}$'))))
+        && (!('loginId' in data) || (data.loginId is string && data.loginId.size() <= 64))
+        && (!('bkashNumber' in data) || (data.bkashNumber is string && data.bkashNumber.size() <= 20))
+        && (!('nagadNumber' in data) || (data.nagadNumber is string && data.nagadNumber.size() <= 20))
+        && (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 128))
+        && (!('passwordSalt' in data) || (data.passwordSalt is string && data.passwordSalt.size() <= 128))
+        && data.active is bool
+        && (!('claimedByUid' in data) || (data.claimedByUid is string && data.claimedByUid.size() <= 128))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidResellerCode(data) {
+      return data.resellerId is string && data.resellerId.size() >= 1 && data.resellerId.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.active is bool
+        && isValidTimestamp(data.createdAt);
+    }
+
+    function isValidBetRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.roundId is string && data.roundId.size() >= 1 && data.roundId.size() <= 64
+        && data.selections is map && data.selections.size() >= 1 && data.selections.size() <= 6
+        && (data.totalStake is int || data.totalStake is float) && data.totalStake > 0 && data.totalStake <= 100000
+        && data.rolledDice is list && data.rolledDice.size() == 6
+        && data.rolledDice[0] is int && data.rolledDice[0] >= 1 && data.rolledDice[0] <= 6
+        && data.matchedCount is int && data.matchedCount >= 0 && data.matchedCount <= 36
+        && (data.payout is int || data.payout is float) && data.payout >= 0 && data.payout <= 600000
+        && data.outcome in ['WIN', 'LOSS']
+        && (data.balanceBefore is int || data.balanceBefore is float) && data.balanceBefore >= 0
+        && (data.balanceAfter is int || data.balanceAfter is float) && data.balanceAfter >= 0
+        && isValidTimestamp(data.createdAt);
+    }
+
+    function isValidWalletRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60
+        && data.userMobile is string && data.userMobile.size() <= 20
+        && data.resellerId is string && data.resellerId.size() <= 128
+        && (!('receiverType' in data) || data.receiverType in ['ADMIN', 'RESELLER'])
+        && (!('targetResellerCode' in data) || (data.targetResellerCode is string && (data.targetResellerCode == '' || data.targetResellerCode.matches('^[0-9]{6}$'))))
+        && data.type in ['DEPOSIT', 'WITHDRAW']
+        && data.method in ['BKASH', 'NAGAD']
+        && data.accountNumber is string && data.accountNumber.size() >= 6 && data.accountNumber.size() <= 20
+        && data.transactionId is string && data.transactionId.size() <= 60
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 500000
+        && (!('bonusApplied' in data) || ((data.bonusApplied is int || data.bonusApplied is float) && data.bonusApplied >= 0 && data.bonusApplied <= 500000))
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && (!('processedBy' in data) || (data.processedBy is string && data.processedBy.size() <= 128))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBonusOffer(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && (!('description' in data) || (data.description is string && data.description.size() <= 240))
+        && (data.minDepositAmount is int || data.minDepositAmount is float) && data.minDepositAmount >= 0 && data.minDepositAmount <= 1000000
+        && (data.bonusAmount is int || data.bonusAmount is float) && data.bonusAmount > 0 && data.bonusAmount <= 500000
+        && data.mode in ['AUTO', 'MANUAL']
+        && data.active is bool
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppNotification(data) {
+      return data.targetRole in ['ADMIN', 'RESELLER', 'USER']
+        && data.targetUserId is string && data.targetUserId.size() <= 128
+        && data.senderUserId is string && data.senderUserId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 280
+        && data.type in ['DEPOSIT', 'WITHDRAW', 'BONUS', 'INFO']
+        && (!('relatedRequestId' in data) || (data.relatedRequestId is string && data.relatedRequestId.size() <= 128))
+        && data.read is bool
+        && isValidTimestamp(data.createdAt);
+    }
+
+    function isValidResellerApplication(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60
+        && data.phoneNumber is string && data.phoneNumber.size() >= 6 && data.phoneNumber.size() <= 20
+        && data.currentUserId is string && data.currentUserId.size() >= 1 && data.currentUserId.size() <= 128
+        && (!('email' in data) || (data.email is string && data.email.size() <= 120))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFraudAlert(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60
+        && data.userMobile is string && data.userMobile.size() <= 20
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200
+        && (data.deltaAmount is int || data.deltaAmount is float)
+        && data.severity in ['HIGH', 'CRITICAL']
+        && data.resolved is bool
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPlatformConfig(data) {
+      return data.defaultWinRatePercent is int && data.defaultWinRatePercent >= 0 && data.defaultWinRatePercent <= 100
+        && data.defaultBkashNumber is string && data.defaultBkashNumber.size() <= 20
+        && data.defaultNagadNumber is string && data.defaultNagadNumber.size() <= 20
+        && (!('symbolMaxPayoutLimits' in data) || (data.symbolMaxPayoutLimits is map && data.symbolMaxPayoutLimits.size() <= 6))
+        && (!('symbolOddsAdjustment' in data) || (data.symbolOddsAdjustment is map && data.symbolOddsAdjustment.size() <= 6))
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserDirectoryEntry(data) {
+      return data.shortId is string && data.shortId.size() >= 4 && data.shortId.size() <= 16 && data.shortId.matches('^[A-Z0-9_\\-]+$')
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.active is bool
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBalanceTransfer(data) {
+      return data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && data.senderShortId is string && data.senderShortId.size() <= 16
+        && data.recipientId is string && data.recipientId.size() >= 1 && data.recipientId.size() <= 128
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 60
+        && data.recipientShortId is string && data.recipientShortId.size() <= 16
+        && data.senderId != data.recipientId
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000
+        && (!('note' in data) || (data.note is string && data.note.size() <= 120))
+        && isValidTimestamp(data.createdAt);
+    }
+
+    function isValidResellerTopUpRequest(data) {
+      return data.resellerId is string && data.resellerId.size() >= 1 && data.resellerId.size() <= 128
+        && data.resellerName is string && data.resellerName.size() >= 1 && data.resellerName.size() <= 60
+        && (!('resellerLoginId' in data) || (data.resellerLoginId is string && data.resellerLoginId.size() <= 64))
+        && (!('resellerEmail' in data) || (data.resellerEmail is string && data.resellerEmail.size() <= 120))
+        && data.method in ['BKASH', 'NAGAD']
+        && data.accountNumber is string && data.accountNumber.size() >= 6 && data.accountNumber.size() <= 20
+        && data.transactionId is string && data.transactionId.size() <= 60
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 10000000
+        && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && (!('processedBy' in data) || (data.processedBy is string && data.processedBy.size() <= 128))
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 200))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Settlement Helper Functions (fetch getAfter once to stay well under expression limit) ---
+    function matchesBetSettlement(data, prev, bet, uid) {
+      return bet.userId == uid
+        && math.abs(bet.balanceBefore - prev.balance) < 0.01
+        && math.abs(data.balance - bet.balanceAfter) < 0.01
+        && math.abs(bet.balanceAfter - (bet.balanceBefore - bet.totalStake + bet.payout)) < 0.01
+        && math.abs((data.totalStaked - prev.totalStaked) - bet.totalStake) < 0.01
+        && math.abs((data.totalWinnings - prev.totalWinnings) - bet.payout) < 0.01
+        && data.totalBetsPlaced == prev.totalBetsPlaced + 1
+        && data.balance >= 0;
+    }
+
+    function matchesTransferDebit(data, prev, tx, uid) {
+      return tx.senderId == uid
+        && tx.recipientId != uid
+        && data.balance >= 0
+        && math.abs((prev.balance - data.balance) - tx.amount) < 0.01
+        && math.abs((data.totalSent - (('totalSent' in prev) ? prev.totalSent : 0)) - tx.amount) < 0.01;
+    }
+
+    function matchesTransferCredit(data, prev, tx, senderUid, recipientUid) {
+      return tx.senderId == senderUid
+        && tx.recipientId == recipientUid
+        && math.abs((data.balance - prev.balance) - tx.amount) < 0.01
+        && math.abs((data.totalReceived - (('totalReceived' in prev) ? prev.totalReceived : 0)) - tx.amount) < 0.01;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Users
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId ||
+        isAdmin() ||
+        (isReseller() && existing().assignedResellerId == request.auth.uid)
+      );
+
+      // No get()/exists() inside allow list — strictly token or resource.data check
+      allow list: if isAdminEmail() || (
+        isSignedIn() && resource.data.assignedResellerId == request.auth.uid
+      );
+
+      allow create: if isSignedIn() && isValidId(userId)
+        && request.auth.uid == userId
+        && incoming().userId == request.auth.uid
+        && incoming().keys().hasAll([
+          'userId', 'displayName', 'role', 'balance', 'starterBonus',
+          'totalDeposited', 'totalWithdrawn', 'totalStaked', 'totalWinnings',
+          'totalBetsPlaced', 'winRatePercent', 'assignedResellerId',
+          'fraudFlag', 'language', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'userId', 'username', 'displayName', 'mobileNumber', 'email', 'role', 'balance',
+          'starterBonus', 'totalDeposited', 'totalWithdrawn', 'totalStaked',
+          'totalWinnings', 'totalBonusReceived', 'totalSent', 'totalReceived',
+          'lastBetId', 'lastTransferId', 'totalBetsPlaced', 'winRatePercent', 'customWinRate',
+          'assignedResellerId', 'referralCode', 'passwordHash', 'passwordSalt',
+          'registrationCompleted', 'fraudFlag', 'fraudReason', 'accountStatus',
+          'language', 'createdAt', 'updatedAt'
+        ])
+        && isValidUserProfile(incoming())
+        && (
+          (incoming().role == 'USER'
+            && (!('customWinRate' in incoming()) || incoming().customWinRate == false)
+            && incoming().winRatePercent == 45
+            && (
+              incoming().assignedResellerId == '' ||
+              (('referralCode' in incoming())
+                && incoming().referralCode.matches('^[0-9]{6}$')
+                && exists(/databases/$(database)/documents/reseller_codes/$(incoming().referralCode))
+                && get(/databases/$(database)/documents/reseller_codes/$(incoming().referralCode)).data.active == true
+                && incoming().assignedResellerId == get(/databases/$(database)/documents/reseller_codes/$(incoming().referralCode)).data.resellerId)
+            )) ||
+          isAdminEmail()
+        )
+        && incoming().balance == incoming().starterBonus
+        && incoming().starterBonus == 10
+        && incoming().totalDeposited == 0
+        && incoming().totalWithdrawn == 0
+        && incoming().totalStaked == 0
+        && incoming().totalWinnings == 0
+        && (!('totalBonusReceived' in incoming()) || incoming().totalBonusReceived == 0)
+        && (!('totalSent' in incoming()) || incoming().totalSent == 0)
+        && (!('totalReceived' in incoming()) || incoming().totalReceived == 0)
+        && incoming().totalBetsPlaced == 0
+        && incoming().fraudFlag == false;
+
+      allow update: if isSignedIn() && isValidId(userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().starterBonus == existing().starterBonus
+        && (
+          // Tier 1: Admin full operational updates (cannot promote another user to ADMIN!)
+          (isAdmin()
+            && (incoming().role != 'ADMIN' || userId == request.auth.uid || existing().role == 'ADMIN')
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'mobileNumber', 'role', 'balance',
+              'totalDeposited', 'totalWithdrawn', 'totalStaked', 'totalWinnings',
+              'totalBonusReceived', 'totalBetsPlaced', 'winRatePercent', 'customWinRate',
+              'assignedResellerId', 'referralCode', 'fraudFlag', 'fraudReason', 'accountStatus', 'updatedAt'
+            ])) ||
+          // Tier 2: Reseller wallet settlement for their assigned users only (or routed request users)
+          (existing().assignedResellerId == request.auth.uid
+            && isReseller()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'balance', 'totalDeposited', 'totalWithdrawn', 'totalBonusReceived', 'updatedAt'
+            ])
+            && (incoming().totalDeposited >= existing().totalDeposited)
+            && (incoming().totalWithdrawn >= existing().totalWithdrawn)
+            && (!('totalBonusReceived' in incoming()) || incoming().totalBonusReceived >= (('totalBonusReceived' in existing()) ? existing().totalBonusReceived : 0))) ||
+          // Tier 3a: Owner profile, registration credentials & language preferences
+          (request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'username', 'displayName', 'mobileNumber', 'email', 'passwordHash', 'passwordSalt',
+              'registrationCompleted', 'language', 'updatedAt'
+            ])) ||
+          // Tier 3b: Owner gameplay round settlement (strictly bound to immutable bet doc in same transaction!)
+          (request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'balance', 'totalStaked', 'totalWinnings', 'totalBetsPlaced', 'lastBetId', 'updatedAt'
+            ])
+            && ('lastBetId' in incoming())
+            && isValidId(incoming().lastBetId)
+            && !exists(/databases/$(database)/documents/bets/$(incoming().lastBetId))
+            && existsAfter(/databases/$(database)/documents/bets/$(incoming().lastBetId))
+            && matchesBetSettlement(
+              incoming(),
+              existing(),
+              getAfter(/databases/$(database)/documents/bets/$(incoming().lastBetId)).data,
+              request.auth.uid
+            )) ||
+          // Tier 3c: Owner auto-fraud alert self-flagging
+          (request.auth.uid == userId
+            && incoming().fraudFlag == true
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fraudFlag', 'fraudReason', 'updatedAt'
+            ])) ||
+          // Tier 3d: Verified reseller claiming pre-provisioned invite in same batch
+          (request.auth.uid == userId
+            && incoming().role == 'RESELLER'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/resellers/$(request.auth.uid))) ||
+          // Tier 3e: P2P Sender atomic debit bound to immutable transfer doc
+          (request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'balance', 'totalSent', 'lastTransferId', 'updatedAt'
+            ])
+            && ('lastTransferId' in incoming())
+            && isValidId(incoming().lastTransferId)
+            && !exists(/databases/$(database)/documents/transfers/$(incoming().lastTransferId))
+            && existsAfter(/databases/$(database)/documents/transfers/$(incoming().lastTransferId))
+            && matchesTransferDebit(
+              incoming(),
+              existing(),
+              getAfter(/databases/$(database)/documents/transfers/$(incoming().lastTransferId)).data,
+              request.auth.uid
+            )) ||
+          // Tier 3f: P2P Recipient atomic credit bound to immutable transfer doc
+          (userId != request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'balance', 'totalReceived', 'lastTransferId', 'updatedAt'
+            ])
+            && ('lastTransferId' in incoming())
+            && isValidId(incoming().lastTransferId)
+            && !exists(/databases/$(database)/documents/transfers/$(incoming().lastTransferId))
+            && existsAfter(/databases/$(database)/documents/transfers/$(incoming().lastTransferId))
+            && matchesTransferCredit(
+              incoming(),
+              existing(),
+              getAfter(/databases/$(database)/documents/transfers/$(incoming().lastTransferId)).data,
+              request.auth.uid,
+              userId
+            ))
+        )
+        && isValidUserProfile(incoming());
+
+      allow delete: if false;
+    }
+
+    // 2. Admins (strictly single-admin lockdown)
+    match /admins/{adminId} {
+      allow get: if isAdminEmail() && isValidId(adminId);
+      allow list: if isAdminEmail();
+      allow create: if isAdminEmail() && isValidId(adminId)
+        && adminId == request.auth.uid
+        && incoming().userId == request.auth.uid
+        && incoming().keys().hasAll(['userId', 'createdAt'])
+        && incoming().keys().hasOnly(['userId', 'email', 'createdAt'])
+        && isValidAdminRecord(incoming());
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 3. Resellers (Admin-provisioned or claimed by verified invited Gmail!)
+    match /resellers/{resellerId} {
+      allow get: if isSignedIn() && isValidId(resellerId) && (request.auth.uid == resellerId || isAdmin());
+      allow list: if isAdminEmail() || (isSignedIn() && resource.data.resellerId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(resellerId)
+        && incoming().resellerId == resellerId
+        && incoming().keys().hasAll([
+          'resellerId', 'displayName', 'email', 'bkashNumber',
+          'nagadNumber', 'active', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'resellerId', 'displayName', 'email', 'bkashNumber',
+          'nagadNumber', 'balance', 'lastSettledRequestId', 'referralCode', 'loginId', 'passwordHash', 'passwordSalt',
+          'inviteId', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isValidResellerAccount(incoming())
+        && (
+          isAdmin() ||
+          (request.auth.uid == resellerId
+            && (!('balance' in incoming()) || incoming().balance == 0)
+            && ('inviteId' in incoming())
+            && incoming().inviteId is string
+            && isValidId(incoming().inviteId)
+            && ('email_verified' in request.auth.token)
+            && request.auth.token.email_verified == true
+            && ('email' in request.auth.token)
+            && exists(/databases/$(database)/documents/reseller_invites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/reseller_invites/$(incoming().inviteId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/reseller_invites/$(incoming().inviteId)).data.active == true
+            && incoming().email == request.auth.token.email
+            && incoming().active == true)
+        );
+      allow update: if isSignedIn() && isValidId(resellerId) && isValidResellerAccount(incoming())
+        && incoming().resellerId == existing().resellerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'email', 'bkashNumber', 'nagadNumber', 'balance', 'referralCode',
+            'loginId', 'passwordHash', 'passwordSalt', 'active', 'updatedAt'
+          ])) ||
+          (request.auth.uid == resellerId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'bkashNumber', 'nagadNumber', 'updatedAt'
+            ])) ||
+          // Reseller atomic balance deduction/credit tied strictly to approving a pending wallet request
+          (request.auth.uid == resellerId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'balance', 'lastSettledRequestId', 'updatedAt'
+            ])
+            && ('lastSettledRequestId' in incoming())
+            && isValidId(incoming().lastSettledRequestId)
+            && exists(/databases/$(database)/documents/wallet_requests/$(incoming().lastSettledRequestId))
+            && get(/databases/$(database)/documents/wallet_requests/$(incoming().lastSettledRequestId)).data.status == 'PENDING'
+            && get(/databases/$(database)/documents/wallet_requests/$(incoming().lastSettledRequestId)).data.resellerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/wallet_requests/$(incoming().lastSettledRequestId)).data.status == 'APPROVED'
+            && (
+              (get(/databases/$(database)/documents/wallet_requests/$(incoming().lastSettledRequestId)).data.type == 'DEPOSIT'
+                && incoming().balance >= 0
+                && math.abs(incoming().balance - ((('balance' in existing()) ? existing().balance : 0) - get(/databases/$(database)/documents/wallet_requests/$(incoming().lastSettledRequestId)).data.amount)) < 0.01) ||
+              (get(/databases/$(database)/documents/wallet_requests/$(incoming().lastSettledRequestId)).data.type == 'WITHDRAW'
+                && math.abs(incoming().balance - ((('balance' in existing()) ? existing().balance : 0) + get(/databases/$(database)/documents/wallet_requests/$(incoming().lastSettledRequestId)).data.amount)) < 0.01)
+            ))
+        );
+      allow delete: if isAdmin() && isValidId(resellerId);
+    }
+
+    // 3a-pub. Public Reseller Payment Info (exact get only for assigned users; list restricted to Admin!)
+    match /reseller_public/{resellerId} {
+      allow get: if isSignedIn() && isValidId(resellerId);
+      allow list: if isAdminEmail();
+      allow create, update: if isSignedIn() && isValidId(resellerId)
+        && incoming().resellerId == resellerId
+        && incoming().keys().hasAll(['resellerId', 'displayName', 'bkashNumber', 'nagadNumber', 'active', 'updatedAt'])
+        && incoming().keys().hasOnly(['resellerId', 'displayName', 'bkashNumber', 'nagadNumber', 'referralCode', 'active', 'updatedAt'])
+        && isValidResellerPublic(incoming())
+        && (isAdmin() || request.auth.uid == resellerId);
+      allow delete: if isAdmin() && isValidId(resellerId);
+    }
+
+    // 3a. Reseller Invites (Pre-provisioned by Admin using Gmail; claimed on first reseller login)
+    match /reseller_invites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        isAdmin() ||
+        (('email_verified' in request.auth.token)
+          && request.auth.token.email_verified == true
+          && ('email' in request.auth.token)
+          && existing().email == request.auth.token.email)
+      );
+      allow list: if isAdminEmail();
+      allow create: if isAdmin() && isValidId(inviteId)
+        && incoming().keys().hasAll(['email', 'displayName', 'active', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly([
+          'email', 'displayName', 'referralCode', 'loginId', 'bkashNumber', 'nagadNumber',
+          'passwordHash', 'passwordSalt', 'active', 'claimedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidResellerInvite(incoming());
+      allow update: if isSignedIn() && isValidId(inviteId) && isValidResellerInvite(incoming())
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (('email_verified' in request.auth.token)
+            && request.auth.token.email_verified == true
+            && ('email' in request.auth.token)
+            && existing().email == request.auth.token.email
+            && existing().active == true
+            && incoming().claimedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['claimedByUid', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(inviteId);
+    }
+
+    // 3b. Reseller 6-digit Referral Codes (exact get or active limit-1 auto-assign lookup; no list scraping!)
+    match /reseller_codes/{code} {
+      allow get: if isSignedIn() && code.matches('^[0-9]{6}$');
+      allow list: if isAdminEmail() || (
+        isSignedIn() && resource.data.active == true && request.query.limit == 1
+      );
+      allow create: if isAdmin()
+        && code.matches('^[0-9]{6}$')
+        && incoming().keys().hasAll(['resellerId', 'displayName', 'active', 'createdAt'])
+        && incoming().keys().hasOnly(['resellerId', 'displayName', 'active', 'createdAt'])
+        && isValidResellerCode(incoming());
+      allow update: if code.matches('^[0-9]{6}$')
+        && incoming().keys().hasAll(['resellerId', 'displayName', 'active', 'createdAt'])
+        && incoming().keys().hasOnly(['resellerId', 'displayName', 'active', 'createdAt'])
+        && isValidResellerCode(incoming())
+        && (
+          isAdmin() ||
+          (isSignedIn()
+            && ('email_verified' in request.auth.token)
+            && request.auth.token.email_verified == true
+            && ('email' in request.auth.token)
+            && incoming().resellerId == request.auth.uid
+            && exists(/databases/$(database)/documents/reseller_invites/$(existing().resellerId))
+            && get(/databases/$(database)/documents/reseller_invites/$(existing().resellerId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/reseller_invites/$(existing().resellerId)).data.active == true)
+        );
+      allow delete: if isAdmin() && code.matches('^[0-9]{6}$');
+    }
+
+    // 4. Bets (Immutable permanent history)
+    match /bets/{betId} {
+      allow get: if isSignedIn() && isValidId(betId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isAdminEmail() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(betId)
+        && incoming().userId == request.auth.uid
+        && incoming().keys().hasAll([
+          'userId', 'roundId', 'selections', 'totalStake', 'rolledDice',
+          'matchedCount', 'payout', 'outcome', 'balanceBefore', 'balanceAfter', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'userId', 'roundId', 'selections', 'totalStake', 'rolledDice',
+          'matchedCount', 'payout', 'outcome', 'balanceBefore', 'balanceAfter', 'createdAt'
+        ])
+        && isValidBetRecord(incoming())
+        && incoming().payout <= incoming().totalStake * 6 + 0.01
+        && math.abs(incoming().balanceAfter - (incoming().balanceBefore - incoming().totalStake + incoming().payout)) < 0.01
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastBetId == betId;
+      allow update, delete: if false;
+    }
+
+    // 5. Wallet Requests (bKash & Nagad manual deposit/withdraw)
+    match /wallet_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        existing().userId == request.auth.uid ||
+        existing().resellerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isAdminEmail() || (
+        isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          resource.data.resellerId == request.auth.uid
+        )
+      );
+      allow create: if isSignedIn() && isValidId(requestId)
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().keys().hasAll([
+          'userId', 'userName', 'userMobile', 'resellerId', 'type', 'method',
+          'accountNumber', 'transactionId', 'amount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'userId', 'userName', 'userMobile', 'resellerId', 'receiverType', 'targetResellerCode',
+          'type', 'method', 'accountNumber', 'transactionId', 'amount', 'bonusApplied', 'status', 'processedBy',
+          'note', 'createdAt', 'updatedAt'
+        ])
+        && isValidWalletRequest(incoming())
+        && (!('bonusApplied' in incoming()) || incoming().bonusApplied == 0)
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && (
+          (('receiverType' in incoming()) && incoming().receiverType == 'ADMIN' && incoming().resellerId == '') ||
+          (('receiverType' in incoming()) && incoming().receiverType == 'RESELLER' && (
+            (incoming().resellerId != '' && incoming().resellerId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.assignedResellerId) ||
+            (('targetResellerCode' in incoming())
+              && incoming().targetResellerCode.matches('^[0-9]{6}$')
+              && exists(/databases/$(database)/documents/reseller_codes/$(incoming().targetResellerCode))
+              && get(/databases/$(database)/documents/reseller_codes/$(incoming().targetResellerCode)).data.active == true
+              && incoming().resellerId == get(/databases/$(database)/documents/reseller_codes/$(incoming().targetResellerCode)).data.resellerId)
+          )) ||
+          (!('receiverType' in incoming()) && incoming().resellerId == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.assignedResellerId)
+        );
+      allow update: if isSignedIn() && isValidId(requestId) && isValidWalletRequest(incoming())
+        && incoming().userId == existing().userId
+        && incoming().resellerId == existing().resellerId
+        && incoming().type == existing().type
+        && incoming().method == existing().method
+        && incoming().accountNumber == existing().accountNumber
+        && incoming().amount == existing().amount
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'processedBy', 'note', 'bonusApplied', 'updatedAt'
+        ])
+        && (
+          isAdmin() ||
+          (isReseller()
+            && existing().status == 'PENDING'
+            && existing().resellerId == request.auth.uid
+            && incoming().status in ['APPROVED', 'REJECTED']
+            && incoming().processedBy == request.auth.uid)
+        );
+      allow delete: if false;
+    }
+
+    // 6. Fraud Alerts (Admin Red Alert Panel)
+    match /fraud_alerts/{alertId} {
+      allow get: if isAdmin() && isValidId(alertId);
+      allow list: if isAdminEmail();
+      allow create: if isSignedIn() && isValidId(alertId)
+        && (incoming().userId == request.auth.uid || isAdmin())
+        && incoming().resolved == false
+        && incoming().keys().hasAll([
+          'userId', 'userName', 'userMobile', 'reason',
+          'deltaAmount', 'severity', 'resolved', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'userId', 'userName', 'userMobile', 'reason',
+          'deltaAmount', 'severity', 'resolved', 'createdAt', 'updatedAt'
+        ])
+        && isValidFraudAlert(incoming());
+      allow update: if isAdmin() && isValidId(alertId) && isValidFraudAlert(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['resolved', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(alertId);
+    }
+
+    // 7. Platform Config (default win rate & payment numbers)
+    match /config/{configId} {
+      allow get: if isSignedIn() && configId == 'platform';
+      allow list: if false;
+      allow create: if isAdmin() && configId == 'platform'
+        && incoming().keys().hasAll([
+          'defaultWinRatePercent', 'defaultBkashNumber', 'defaultNagadNumber', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'defaultWinRatePercent', 'defaultBkashNumber', 'defaultNagadNumber',
+          'symbolMaxPayoutLimits', 'symbolOddsAdjustment', 'updatedAt'
+        ])
+        && isValidPlatformConfig(incoming());
+      allow update: if isAdmin() && configId == 'platform'
+        && isValidPlatformConfig(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'defaultWinRatePercent', 'defaultBkashNumber', 'defaultNagadNumber',
+          'symbolMaxPayoutLimits', 'symbolOddsAdjustment', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 8. Reseller Applications (User applies to become a Reseller; Admin approves/rejects)
+    match /reseller_applications/{appId} {
+      allow get: if isSignedIn() && isValidId(appId) && (
+        existing().userId == request.auth.uid || isAdmin()
+      );
+      allow list: if isAdminEmail() || (
+        isSignedIn() && resource.data.userId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(appId)
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().keys().hasAll([
+          'userId', 'userName', 'phoneNumber', 'currentUserId', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'userId', 'userName', 'phoneNumber', 'currentUserId', 'email', 'note',
+          'status', 'reviewedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidResellerApplication(incoming());
+      allow update: if isAdmin() && isValidId(appId) && isValidResellerApplication(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['APPROVED', 'REJECTED']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(appId);
+    }
+
+    // 9. Bonus Offers (Admin creates Auto/Manual deposit bonus offers; users view active offers)
+    match /bonus_offers/{offerId} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(offerId)
+        && incoming().keys().hasAll([
+          'title', 'minDepositAmount', 'bonusAmount', 'mode', 'active', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'title', 'description', 'minDepositAmount', 'bonusAmount', 'mode', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isValidBonusOffer(incoming());
+      allow delete: if isAdmin() && isValidId(offerId);
+    }
+
+    // 10. Real-time Notifications (Deposit/Withdraw alerts to Admin & Reseller, Bonus alerts to Users)
+    match /notifications/{notifId} {
+      allow get: if isSignedIn() && isValidId(notifId) && (
+        isAdmin() || existing().targetUserId == request.auth.uid
+      );
+      allow list: if isAdminEmail() || (
+        isSignedIn() && resource.data.targetUserId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(notifId)
+        && (incoming().senderUserId == request.auth.uid || isAdmin())
+        && incoming().read == false
+        && incoming().keys().hasAll([
+          'targetRole', 'targetUserId', 'senderUserId', 'title', 'message', 'type', 'read', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'targetRole', 'targetUserId', 'senderUserId', 'title', 'message', 'type', 'relatedRequestId', 'read', 'createdAt'
+        ])
+        && isValidAppNotification(incoming());
+      allow update: if isSignedIn() && isValidId(notifId)
+        && (isAdmin() || existing().targetUserId == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        && incoming().read is bool;
+      allow delete: if isAdmin() && isValidId(notifId);
+    }
+
+    // 11. User Directory (exact short-ID lookup only for P2P transfer; zero list scraping!)
+    match /user_directory/{shortId} {
+      allow get: if isSignedIn() && shortId.size() >= 4 && shortId.size() <= 16 && shortId.matches('^[A-Z0-9_\\-]+$');
+      allow list: if isAdminEmail();
+      allow create, update: if isSignedIn()
+        && shortId.size() >= 4 && shortId.size() <= 16 && shortId.matches('^[A-Z0-9_\\-]+$')
+        && incoming().shortId == shortId
+        && incoming().userId == request.auth.uid
+        && incoming().keys().hasAll(['shortId', 'userId', 'displayName', 'active', 'updatedAt'])
+        && incoming().keys().hasOnly(['shortId', 'userId', 'displayName', 'active', 'updatedAt'])
+        && isValidUserDirectoryEntry(incoming());
+      allow delete: if isAdminEmail();
+    }
+
+    // 12. P2P User-to-User Balance Transfers (immutable & atomically bound to BOTH sender & recipient)
+    match /transfers/{transferId} {
+      allow get: if isSignedIn() && isValidId(transferId) && (
+        isAdmin() ||
+        existing().senderId == request.auth.uid ||
+        existing().recipientId == request.auth.uid
+      );
+      allow list: if isAdminEmail() || (
+        isSignedIn() && (
+          resource.data.senderId == request.auth.uid ||
+          resource.data.recipientId == request.auth.uid
+        )
+      );
+      allow create: if isSignedIn() && isValidId(transferId)
+        && incoming().senderId == request.auth.uid
+        && incoming().recipientId != request.auth.uid
+        && incoming().keys().hasAll([
+          'senderId', 'senderName', 'senderShortId',
+          'recipientId', 'recipientName', 'recipientShortId',
+          'amount', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'senderId', 'senderName', 'senderShortId',
+          'recipientId', 'recipientName', 'recipientShortId',
+          'amount', 'note', 'createdAt'
+        ])
+        && isValidBalanceTransfer(incoming())
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && exists(/databases/$(database)/documents/users/$(incoming().recipientId))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastTransferId == transferId
+        && getAfter(/databases/$(database)/documents/users/$(incoming().recipientId)).data.lastTransferId == transferId;
+      allow update, delete: if false;
+    }
+
+    // 13. Reseller Wallet Top-Up Requests (Reseller creates PENDING only; Admin approves/rejects)
+    match /reseller_topup_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        isAdmin() || existing().resellerId == request.auth.uid
+      );
+      allow list: if isAdminEmail() || (
+        isSignedIn() && resource.data.resellerId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(requestId)
+        && isReseller()
+        && incoming().resellerId == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().keys().hasAll([
+          'resellerId', 'resellerName', 'method', 'accountNumber',
+          'transactionId', 'amount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'resellerId', 'resellerName', 'resellerLoginId', 'resellerEmail',
+          'method', 'accountNumber', 'transactionId', 'amount', 'note',
+          'status', 'processedBy', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidResellerTopUpRequest(incoming());
+      allow update: if isAdmin() && isValidId(requestId)
+        && isValidResellerTopUpRequest(incoming())
+        && existing().status == 'PENDING'
+        && incoming().status in ['APPROVED', 'REJECTED']
+        && incoming().resellerId == existing().resellerId
+        && incoming().amount == existing().amount
+        && incoming().method == existing().method
+        && incoming().accountNumber == existing().accountNumber
+        && incoming().transactionId == existing().transactionId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'processedBy', 'adminNote', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}

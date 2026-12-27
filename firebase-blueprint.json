@@ -1,0 +1,158 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated user account, wallet ledger counters, role, win rate, and fraud status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "displayName": { "type": "string", "description": "Player display name." },
+        "mobileNumber": { "type": "string", "description": "Linked mobile phone number." },
+        "email": { "type": "string", "description": "Verified Google email address." },
+        "role": { "type": "string", "enum": ["USER", "RESELLER", "ADMIN"], "description": "Access control role." },
+        "balance": { "type": "number", "description": "Current wallet balance." },
+        "starterBonus": { "type": "number", "description": "Immutable initial credits granted at account creation." },
+        "totalDeposited": { "type": "number", "description": "Total approved deposit amount." },
+        "totalWithdrawn": { "type": "number", "description": "Total approved withdrawal amount." },
+        "totalStaked": { "type": "number", "description": "Total cumulative bet stakes placed." },
+        "totalWinnings": { "type": "number", "description": "Total cumulative winnings credited." },
+        "totalBetsPlaced": { "type": "integer", "description": "Count of completed bet rounds." },
+        "winRatePercent": { "type": "integer", "description": "Admin-controlled target win probability (5-80)." },
+        "assignedResellerId": { "type": "string", "description": "UID of assigned reseller, or empty for admin pool." },
+        "fraudFlag": { "type": "boolean", "description": "True when an unusual balance change is detected." },
+        "fraudReason": { "type": "string", "description": "Reason for the active fraud alert." },
+        "language": { "type": "string", "enum": ["bn", "en"], "description": "Preferred UI language." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "role", "balance", "starterBonus", "totalDeposited", "totalWithdrawn", "totalStaked", "totalWinnings", "totalBetsPlaced", "winRatePercent", "assignedResellerId", "fraudFlag", "language", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "Admin Record",
+      "description": "Trusted marker document granting admin privileges.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "ResellerAccount": {
+      "title": "Reseller Account",
+      "description": "Admin-provisioned reseller profile with merchant bKash/Nagad numbers.",
+      "type": "object",
+      "properties": {
+        "resellerId": { "type": "string", "description": "UID of the reseller user." },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "bkashNumber": { "type": "string" },
+        "nagadNumber": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["resellerId", "displayName", "email", "bkashNumber", "nagadNumber", "active", "createdAt", "updatedAt"]
+    },
+    "BetRecord": {
+      "title": "Bet Record",
+      "description": "Permanent ledger record of a 6-dice round.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "roundId": { "type": "string" },
+        "selections": { "type": "object", "description": "Map of slot string '1'..'6' to stake amount." },
+        "totalStake": { "type": "number" },
+        "rolledDice": { "type": "array", "description": "Six landed dice values (1..6)." },
+        "matchedCount": { "type": "integer", "description": "Total winning matching dice count across bet slots." },
+        "payout": { "type": "number" },
+        "outcome": { "type": "string", "enum": ["WIN", "LOSS"] },
+        "balanceBefore": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "roundId", "selections", "totalStake", "rolledDice", "matchedCount", "payout", "outcome", "balanceBefore", "balanceAfter", "createdAt"]
+    },
+    "WalletRequest": {
+      "title": "Wallet Request",
+      "description": "Manual bKash or Nagad deposit/withdrawal request awaiting approval.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userMobile": { "type": "string" },
+        "resellerId": { "type": "string", "description": "Denormalized assigned reseller UID or empty for admin pool." },
+        "type": { "type": "string", "enum": ["DEPOSIT", "WITHDRAW"] },
+        "method": { "type": "string", "enum": ["BKASH", "NAGAD"] },
+        "accountNumber": { "type": "string" },
+        "transactionId": { "type": "string" },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "processedBy": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userMobile", "resellerId", "type", "method", "accountNumber", "transactionId", "amount", "status", "createdAt", "updatedAt"]
+    },
+    "FraudAlert": {
+      "title": "Fraud Alert",
+      "description": "Red-alert entry raised when non-gameplay balance discrepancy is detected.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userMobile": { "type": "string" },
+        "reason": { "type": "string" },
+        "deltaAmount": { "type": "number" },
+        "severity": { "type": "string", "enum": ["HIGH", "CRITICAL"] },
+        "resolved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userMobile", "reason", "deltaAmount", "severity", "resolved", "createdAt", "updatedAt"]
+    },
+    "PlatformConfig": {
+      "title": "Platform Config",
+      "description": "Global payment numbers and default risk parameters managed by admin.",
+      "type": "object",
+      "properties": {
+        "defaultWinRatePercent": { "type": "integer" },
+        "defaultBkashNumber": { "type": "string" },
+        "defaultNagadNumber": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["defaultWinRatePercent", "defaultBkashNumber", "defaultNagadNumber", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User accounts and wallet ledger state."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role grants."
+    },
+    "/resellers/{resellerId}": {
+      "schema": { "$ref": "#/entities/ResellerAccount" },
+      "description": "Admin-assigned reseller accounts."
+    },
+    "/bets/{betId}": {
+      "schema": { "$ref": "#/entities/BetRecord" },
+      "description": "Permanent history of 6-dice rounds."
+    },
+    "/wallet_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/WalletRequest" },
+      "description": "bKash and Nagad deposit and withdrawal requests."
+    },
+    "/fraud_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/FraudAlert" },
+      "description": "Admin red alert panel entries for suspicious balance activity."
+    },
+    "/config/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Global platform configuration (document id: platform)."
+    }
+  }
+}

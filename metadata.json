@@ -1,0 +1,6 @@
+{
+  "name": "LUX Dice",
+  "description": "6-dice neon board game with bilingual Bangla/English UI, wallet request tracking, and role-based reseller and admin consoles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
